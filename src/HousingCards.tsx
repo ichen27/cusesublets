@@ -1,12 +1,12 @@
 import { ArrowRight, CalendarDays, Heart, MapPin, MessageCircle, UserRound } from "lucide-react";
 import type { HousingSearch, Listing } from "../shared/types";
-import { date, money } from "./api";
+import { date, money, availabilityLabel } from "./api";
 export function PlaceCard({ listing, saved, onSave, onOpen, reasons }: {
   listing: Listing; saved: boolean; onSave: () => void; onOpen: () => void; reasons?: string[];
 }) {
   return <article className="housing-card place-card">
     <div className="housing-photo"><button className="housing-photo-link" onClick={onOpen} aria-label={"View " + listing.title}><img src={listing.images[0] || "/photo-pending.svg"} alt={listing.title} loading="lazy" /></button><span className="housing-type">Available sublet</span><button className={"post-save-button " + (saved ? "saved" : "")} aria-label={(saved ? "Unsave " : "Save ") + listing.title} onClick={onSave}><Heart size={17} fill={saved ? "currentColor" : "none"} /></button></div>
-    <div className="housing-card-body"><div className="housing-price">{money(listing.price)}<small> / month</small></div><button className="housing-title" onClick={onOpen}><h3>{listing.title}</h3></button><p className="housing-location"><MapPin size={14} />{listing.neighborhood}</p><div className="housing-facts"><span>{listing.roomType} · {listing.beds} bed{listing.beds === 1 ? "" : "s"}</span><span><CalendarDays size={14} />{date(listing.startDate)} – {date(listing.endDate)}</span></div>{reasons && <Reasons reasons={reasons} />}<button className="housing-card-link" onClick={onOpen}>View place <ArrowRight size={15} /></button></div>
+    <div className="housing-card-body"><div className="housing-price">{money(listing.price)}<small> / month</small></div><button className="housing-title" onClick={onOpen}><h3>{listing.title}</h3></button><p className="housing-location"><MapPin size={14} />{listing.neighborhood}</p><div className="housing-facts"><span>{listing.roomType} · {listing.beds} bed{listing.beds === 1 ? "" : "s"}</span><span><CalendarDays size={14} />{availabilityLabel(listing)}</span></div>{reasons && <Reasons reasons={reasons} />}<button className="housing-card-link" onClick={onOpen}>View place <ArrowRight size={15} /></button></div>
   </article>;
 }
 export function PersonCard({ search, selected, onAreas, onProfile, onContact, onReport, own, reasons }: {

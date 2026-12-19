@@ -7,7 +7,7 @@ import {
   Flag,
 } from "lucide-react";
 import type { HousingSearch, Listing, User } from "../shared/types";
-import { date, money } from "./api";
+import { date, money, availabilityLabel } from "./api";
 import SocialActions from "./SocialActions";
 export function PersonAvatar({ name, src }: { name: string; src?: string }) {
   return (
@@ -129,7 +129,7 @@ export default function CommunityPost({
             </strong>
             <span>
               <CalendarDays size={15} />
-              {date(listing.startDate)} – {date(listing.endDate)}
+              {availabilityLabel(listing)}
             </span>
             <span>
               <MapPin size={15} />

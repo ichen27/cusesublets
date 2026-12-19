@@ -8,7 +8,7 @@ import type {
   HousingSearch,
   User,
 } from "../shared/types";
-import { api, money, date } from "./api";
+import { api, money, date, availabilityLabel } from "./api";
 import { Busy, Empty, ErrorBox } from "./ui";
 import Checks, { IdentityBadge } from "./Checks";
 type Data = {
@@ -153,7 +153,7 @@ export default function PublicProfile({
                       {l.neighborhood} · {l.roomType}
                     </small>
                     <small>
-                      {date(l.startDate)} – {date(l.endDate)}
+                      {availabilityLabel(l)}
                     </small>
                   </span>
                   <strong>

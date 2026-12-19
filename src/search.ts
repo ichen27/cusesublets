@@ -1,3 +1,4 @@
+import { coversStay } from "../shared/matching";
 import type { Listing } from "../shared/types";
 export interface Filters {
   query?: string;
@@ -19,9 +20,7 @@ export function filterListings(listings: Listing[], f: Filters) {
           .includes(f.query.toLowerCase())) &&
       (!f.maxPrice || l.price <= f.maxPrice) &&
       (!f.roomType || l.roomType === f.roomType) &&
-      (!f.startDate ||
-        (l.startDate <= f.startDate && f.startDate < l.endDate)) &&
-      (!f.endDate || (l.endDate >= f.endDate && f.endDate > l.startDate)) &&
+      coversStay(l, f) &&
       (!f.furnished || l.amenities.includes("Furnished")) &&
       (!f.verified ||
         (l.leaseStatus === "verified" && l.permissionStatus === "verified")) &&
