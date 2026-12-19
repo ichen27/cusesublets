@@ -11,6 +11,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import type {
   User,
   Listing,
+  StayDates,
   SeekerRequest,
   HousingSearch,
   Booking,
@@ -63,8 +64,69 @@ const all = async <T>(e: Env, sql: string, ...v: unknown[]) =>
   (await stmt(e, sql, ...v).all<T>()).results;
 const one = <T>(e: Env, sql: string, ...v: unknown[]) =>
   stmt(e, sql, ...v).first<T>();
-const listingSQL =
-  "SELECT l.*,u.name hostName,u.identity hostIdentity,u.suspended hostSuspended FROM listings l JOIN users u ON u.id=l.ownerId";
+const listingSQL = `SELECT l.*, l.rowid AS pageRow, u.name hostName,
+  u.identity hostIdentity, u.suspended hostSuspended,
+  (SELECT json_group_array(json_object('startDate', b.startDate, 'endDate', b.endDate))
+    FROM bookings b WHERE b.listingId=l.id AND b.status<>'cancelled') AS reservations
+  FROM listings l JOIN users u ON u.id=l.ownerId`;
+const currentListings = "WHERE l.status='approved' AND u.suspended=0 AND json_extract(l.data,'$.endDate')>?";
+const currentSearches = "WHERE r.profileSearch=1 AND r.status='active' AND u.suspended=0 AND json_extract(r.data,'$.endDate')>?";
+const pageSize = 200;
+
+// Only publish free intervals. Reservation records, identities and payment data
+// never leave the worker through a listing.
+function freeIntervals(stay: StayDates, reserved: StayDates[]): StayDates[] | undefined {
+  if (!reserved.length) return undefined;
+  let startDate = stay.startDate;
+  const free: StayDates[] = [];
+  for (const busy of reserved.sort((a, b) => a.startDate.localeCompare(b.startDate))) {
+    if (busy.endDate <= startDate || busy.startDate >= stay.endDate) continue;
+    if (startDate < busy.startDate) free.push({ startDate, endDate: busy.startDate });
+    startDate = busy.endDate;
+  }
+  if (startDate < stay.endDate) free.push({ startDate, endDate: stay.endDate });
+  return free;
+}
+
+// Keyset pagination keeps the next page stable if a newer listing is added.
+// The table alias is chosen by the caller, never supplied by the client.
+async function candidatePage(e: Env, source: "l" | "r", today: string, before?: number) {
+  const base = source === "l" ? listingSQL + " " + currentListings : requestSQL + " " + currentSearches;
+  const cursor = before === undefined ? "" : ` AND ${source}.rowid < ?`;
+  const rows = await all<Row>(e,
+    `${base}${cursor} ORDER BY ${source}.rowid DESC LIMIT ?`,
+    today, ...(before === undefined ? [] : [before]), pageSize + 1);
+  const nextCursor = rows.length > pageSize ? Number(rows[pageSize - 1].pageRow) : undefined;
+  return { rows: rows.slice(0, pageSize), nextCursor };
+}
+
+function pageCursor(url: URL) {
+  if (!url.searchParams.has("before")) return undefined;
+  const before = Number(url.searchParams.get("before"));
+  requireThat(Number.isSafeInteger(before) && before > 0, 400, "Invalid listing cursor");
+  return before;
+}
+
+async function topMatches<T extends { score: number }>(
+  e: Env, source: "l" | "r", today: string, before: number | undefined,
+  evaluate: (row: Row) => T | null, idOf: (match: T) => string,
+) {
+  const matches: T[] = [];
+  // Bound database work per Worker invocation. The client merges any continuation
+  // using the same ordering, so older candidates can still displace newer ones.
+  for (let batch = 0; batch < 5; batch++) {
+    const page = await candidatePage(e, source, today, before);
+    for (const row of page.rows) {
+      const match = evaluate(row);
+      if (match) matches.push(match);
+    }
+    matches.sort((a, b) => b.score - a.score || idOf(a).localeCompare(idOf(b)));
+    matches.splice(50);
+    before = page.nextCursor;
+    if (before === undefined) break;
+  }
+  return { matches, nextCursor: before };
+}
 type InternalListing = Listing & { hostSuspended: boolean; revisionData: string };
 const userView = (u: User): User => ({
   id: u.id,
@@ -76,10 +138,12 @@ const userView = (u: User): User => ({
   suspended: !!u.suspended,
 });
 function listing(row: Row): InternalListing {
-  const { data, ...rest } = row;
+  const { data, reservations, pageRow: _pageRow, ...rest } = row;
+  const details = JSON.parse(data as string);
   return {
-    ...JSON.parse(data as string),
+    ...details,
     ...rest,
+    availableStays: freeIntervals(details, JSON.parse(reservations as string)),
     hostSuspended: !!rest.hostSuspended,
     revisionData: data as string,
   } as InternalListing;
@@ -101,6 +165,7 @@ function listingView(l: Listing, viewer: User | null = null): Listing {
     roomType: l.roomType,
     startDate: l.startDate,
     endDate: l.endDate,
+    availableStays: l.availableStays,
     description: l.description,
     amenities: l.amenities,
     images: l.images,
@@ -126,9 +191,9 @@ async function getListing(e: Env, key: string) {
   return l;
 }
 type InternalRequest = SeekerRequest & { ownerSuspended: boolean; profileSearch: number; revisionData: string };
-const requestSQL = "SELECT r.*,u.name ownerName,u.identity ownerIdentity,u.suspended ownerSuspended FROM seeker_requests r JOIN users u ON u.id=r.ownerId";
+const requestSQL = "SELECT r.*,r.rowid pageRow,u.name ownerName,u.identity ownerIdentity,u.suspended ownerSuspended FROM seeker_requests r JOIN users u ON u.id=r.ownerId";
 function seekerRequest(row: Row): InternalRequest {
-  const { data, ...rest } = row;
+  const { data, pageRow: _pageRow, ...rest } = row;
   return { ...JSON.parse(data as string), ...rest, ownerSuspended: !!rest.ownerSuspended, revisionData: data as string } as InternalRequest;
 }
 function requestView(r: InternalRequest): SeekerRequest {
@@ -881,15 +946,14 @@ async function route(req: Request, e: Env) {
   }
   if (p === "/api/session" && m === "GET")
     return json({ user: u, demo, preview, staging: e.APP_ENV === "staging" });
-  if (p === "/api/listings" && m === "GET")
-    return json({
-      listings: (
-        await listings(
-          e,
-          "WHERE l.status='approved' AND u.suspended=0 ORDER BY l.rowid DESC LIMIT 200",
-        )
-      ).map((l) => listingView(l)),
-    });
+  if (p === "/api/listings" && m === "GET") {
+    const before = pageCursor(url);
+    const today = syracuseDate();
+    const page = await candidatePage(e, "l", today, before);
+    const places = page.rows.map(listing).filter((l) =>
+      !l.availableStays || l.availableStays.some((stay) => stay.endDate > today));
+    return json({ listings: places.map((l) => listingView(l)), nextCursor: page.nextCursor });
+  }
   const listingMatch = p.match(/^\/api\/listings\/([^/]+)$/);
   if (listingMatch && m === "GET") {
     const l = await getListing(e, listingMatch[1]);
@@ -1341,31 +1405,32 @@ async function route(req: Request, e: Env) {
     throw new HttpError(410, "Request posts have moved to My search. Update your profile search there.");
   if (p === "/api/matches" && m === "GET") {
     requireThat(!u.suspended, 403, "Suspended accounts cannot view matches");
+    const today = syracuseDate();
     const sourceType = url.searchParams.get("sourceType"), sourceId = url.searchParams.get("sourceId") || "";
     requireThat(sourceId.length > 0 && sourceId.length <= 80, 400, "Choose one of your activities");
     if (sourceType === "search" || sourceType === "request") {
       const r = await getRequest(e, sourceId);
       requireThat(r.ownerId === u.id && r.profileSearch === 1, 403, "Choose your search");
-      requireThat(r.status === "active" && r.endDate > syracuseDate(), 409, "Turn on a current search to view matches");
+      requireThat(r.status === "active" && r.endDate > today, 409, "Turn on a current search to view matches");
       const search = searchView(r);
-      const available = await listings(e, "WHERE l.status='approved' AND u.suspended=0 ORDER BY l.rowid DESC LIMIT 500");
-      const matches = available.flatMap((l) => {
-        const fit = matchListingToSearch(l, search);
-        return fit ? [{ listing: listingView(l), ...fit }] : [];
-      }).sort((a,b) => b.score - a.score || a.listing.id.localeCompare(b.listing.id));
-      return json({ matches: matches.slice(0, 50) });
+      const page = await topMatches(e, "l", today, pageCursor(url), (row) => {
+        const l = listing(row);
+        const fit = matchListingToSearch(l, search, today);
+        return fit ? { listing: listingView(l), ...fit } : null;
+      }, (match) => match.listing.id);
+      return json(page);
     }
     if (sourceType === "listing") {
       const l = await getListing(e, sourceId);
       requireThat(l.ownerId === u.id, 403, "Choose one of your listings");
       requireThat(l.status === "approved", 409, "Publish this listing to view matches");
-      const available = await requests(e, "WHERE r.profileSearch=1 AND r.status='active' AND u.suspended=0 AND json_extract(r.data,'$.endDate')>? ORDER BY r.createdAt DESC LIMIT 500", syracuseDate());
-      const matches = available.flatMap((r) => {
+      const page = await topMatches(e, "r", today, pageCursor(url), (row) => {
+        const r = seekerRequest(row);
         const search = searchView(r);
-        const fit = matchListingToSearch(l, search);
-        return fit ? [{ search, request: requestView(r), ...fit }] : [];
-      }).sort((a,b) => b.score - a.score || a.search.id.localeCompare(b.search.id));
-      return json({ matches: matches.slice(0, 50) });
+        const fit = matchListingToSearch(l, search, today);
+        return fit ? { search, request: requestView(r), ...fit } : null;
+      }, (match) => match.search.id);
+      return json(page);
     }
     throw new HttpError(400, "Choose a listing or search");
   }

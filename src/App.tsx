@@ -26,7 +26,7 @@ import {
   Users,
 } from "lucide-react";
 import type { Listing, User, HousingSearch } from "../shared/types";
-import { api, money, date } from "./api";
+import { api, browseListings, money, date } from "./api";
 import {
   filterListings,
   listingsInBounds,
@@ -255,7 +255,7 @@ export default function App() {
   const refresh = useCallback(async () => {
     try {
       const [l, s] = await Promise.all([
-        api<{ listings: Listing[] }>("/listings"),
+        browseListings(),
         api<{
           user: User | null;
           demo: boolean;
@@ -263,7 +263,7 @@ export default function App() {
           staging?: boolean;
         }>("/session"),
       ]);
-      setListings(l.listings);
+      setListings(l);
       setUser(s.user);
       setDemo(s.demo);
       setPreview(!!s.preview);

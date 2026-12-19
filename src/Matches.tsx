@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Bookmark, CalendarDays, Check, ChevronRight, Flag, Home, MapPin, RotateCcw, ShieldCheck, Users } from "lucide-react";
 import type { HousingSearch, Listing, User } from "../shared/types";
-import { api, date, money, syracuseToday } from "./api";
+import { api, date, money, syracuseToday, availabilityLabel, getTopMatches, type Match } from "./api";
 import { Busy, Empty, ErrorBox } from "./ui";
 import MapView from "./MapView";
 import ContactNotice, { needsContactNotice } from "./ContactNotice";
 import "./matches.css";
-type Match = { score: number; reasons: string[]; listing?: Listing; search?: HousingSearch };
 const matchKey = (match: Match) => match.listing ? "listing:" + match.listing.id : "search:" + match.search?.id;
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("");
 export default function Matches({ user, saved, onSave, onListing, onProfile, onChat, onLogin, onActivity, notify }: {
@@ -55,11 +54,12 @@ export default function Matches({ user, saved, onSave, onListing, onProfile, onC
     let current = true;
     setMatching(true);
     const [sourceType, sourceId] = source.split(":");
-    api<{ matches: Match[] }>("/matches?sourceType=" + sourceType + "&sourceId=" + encodeURIComponent(sourceId))
+    const controller = new AbortController();
+    getTopMatches("/matches?sourceType=" + sourceType + "&sourceId=" + encodeURIComponent(sourceId), controller.signal)
       .then((result) => { if (current) { setMatches(result.matches); setResultSource(source); setIndex((position) => Math.min(position, result.matches.length)); setError(""); } })
       .catch((cause) => { if (current) { setError(cause.message); setMatches([]); setResultSource(source); } })
       .finally(() => { if (current) setMatching(false); });
-    return () => { current = false; };
+    return () => { current = false; controller.abort(); };
   }, [source, revision]);
   const forSearch = source.startsWith("search:");
   const sourceListing = listings.find((l) => "listing:" + l.id === source);
@@ -134,7 +134,7 @@ export default function Matches({ user, saved, onSave, onListing, onProfile, onC
           <div className="focused-match-body"><button className="focused-match-author" onClick={() => onProfile(place?.ownerId || person!.ownerId)}><span className="match-avatar">{initials(place?.hostName || person!.ownerName)}</span><span><strong>{place?.hostName || person!.ownerName}</strong><small>{place ? `Offering a place · ${place.neighborhood}` : "Looking for a sublease"}</small></span><ArrowRight size={16} /></button>
             <h2>{place?.title || `${person!.ownerName} is looking for a place.`}</h2>
             <strong className="focused-match-price">{place ? money(place.price) : `Up to ${money(person!.maxBudget)}`} <small>/ month</small></strong>
-            <div className="focused-match-meta"><span><CalendarDays size={16} />{date((place || person)!.startDate)} – {date((place || person)!.endDate)}</span><span><Home size={16} />{(place || person)!.roomType}{person?.minBedrooms ? ` · ${person.minBedrooms}+ bedrooms` : ""}</span></div>
+            <div className="focused-match-meta"><span><CalendarDays size={16} />{place ? availabilityLabel(place) : date(person!.startDate) + " – " + date(person!.endDate)}</span><span><Home size={16} />{(place || person)!.roomType}{person?.minBedrooms ? ` · ${person.minBedrooms}+ bedrooms` : ""}</span></div>
             <h3 className="fit-reasons-heading">Why it fits</h3><ul className="focused-fit-tags">{current.reasons.map((reason) => <li key={reason}><Check size={15} />{reason}</li>)}</ul>
             <div className="focused-checks">{place ? <>{place.hostIdentity === "verified" && <span><ShieldCheck size={14} /> Identity checked</span>}{place.leaseStatus === "verified" && <span><ShieldCheck size={14} /> Lease checked</span>}{place.permissionStatus === "verified" && <span><ShieldCheck size={14} /> Permission checked</span>}{needsContactNotice({ listing: place }) && <button className="text-button" onClick={() => onListing(place)}>Some checks incomplete <ArrowRight size={14} /></button>}</> : person?.ownerIdentity === "verified" ? <span><ShieldCheck size={14} /> Identity checked</span> : <span className="check-incomplete">Identity not yet verified</span>}</div>
             <p className="focused-match-introduction">{place?.description || person?.introduction || "Get to know each other in a private conversation."}</p>

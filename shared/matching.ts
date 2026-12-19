@@ -1,4 +1,13 @@
-import type { Listing, SeekerRequest } from "./types";
+import type { Listing, SeekerRequest, StayDates } from "./types";
+
+// Dates are half-open, matching the no_overlap booking trigger. A stay must fit
+// one contiguous opening, even if both endpoints happen to be free.
+export function coversStay(listing: Listing, dates: Partial<StayDates>): boolean {
+  return (listing.availableStays ?? [listing]).some((window) =>
+    (!dates.startDate || (window.startDate <= dates.startDate && dates.startDate < window.endDate)) &&
+    (!dates.endDate || (dates.endDate <= window.endDate && dates.endDate > window.startDate))
+  );
+}
 
 export interface MatchResult {
   score: number;
@@ -16,8 +25,7 @@ export function matchListingToRequest(
     request.status !== "active" ||
     listing.ownerId === request.ownerId ||
     listing.endDate <= today || request.endDate <= today ||
-    listing.startDate > request.startDate ||
-    listing.endDate < request.endDate ||
+    !coversStay(listing, request) ||
     listing.price > request.maxBudget ||
     (request.roomType !== "Any" && listing.roomType !== request.roomType)
   ) return null;
@@ -54,7 +62,7 @@ export function matchListingToSearch(
   if (listing.status !== "approved" || search.status !== "active" ||
       listing.ownerId === search.ownerId ||
       listing.endDate <= today || search.endDate <= today ||
-      listing.startDate > search.startDate || listing.endDate < search.endDate ||
+      !coversStay(listing, search) ||
       listing.price > search.maxBudget ||
       (search.minBudget != null && listing.price < search.minBudget) ||
       (search.roomType !== "Any" && listing.roomType !== search.roomType) ||

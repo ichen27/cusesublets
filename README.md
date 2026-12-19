@@ -77,6 +77,8 @@ Password runtime checks use a separate staging runtime on 8922 and persistence a
 
 Browse is the main marketplace page, with All / Places / People, side filters, and a map. People appear for areas they want to live in; selecting a person highlights their desired regions. Wide list views use three columns.
 
+Browse loads approved listings in pages of 200, excluding expired posts at Syracuse midnight. A reservation splits a listing into free date ranges. A renter must fit within one continuous range. Checkout and check-in may share a date. A cancelled reservation frees its dates again. Top matches ranks all eligible pages and displays the best 50 in each direction. The Worker reads at most five candidate pages per matching request. When a response includes `nextCursor`, pass it as `before` and combine the results by score descending, then ID ascending.
+
 My activity replaces My listings. Members can edit and pause their subleases while independently turning their one profile-linked search on or off. Search setup includes dates, a rent range, room type, optional bedrooms, required/preferred conditions, and up to five map areas. Editing or toggling preserves the same search ID and creation order.
 
 Top matches supports both roles: choose your search to find places, or choose a published listing to find people. Every match covers the full stay, price range, room type, desired area and required conditions; preferences and rent order the eligible results. Identity and demographic traits do not affect ranking.

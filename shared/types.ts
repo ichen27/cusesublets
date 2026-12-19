@@ -8,7 +8,10 @@ export interface User {
   avatar?: string;
   suspended?: boolean;
 }
+export type StayDates = { startDate: string; endDate: string };
 export interface Listing {
+  /** Free intervals after reservations. Omitted when the full listing is open. */
+  availableStays?: StayDates[];
   id: string;
   createdAt?: string | null;
   ownerId: string;

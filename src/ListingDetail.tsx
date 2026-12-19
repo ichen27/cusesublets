@@ -16,7 +16,7 @@ import {
   Video,
 } from "lucide-react";
 import type { Listing, User } from "../shared/types";
-import { api, money, date } from "./api";
+import { api, money, availabilityLabel } from "./api";
 import Checks, { IdentityBadge } from "./Checks";
 import { Modal, Badge, ErrorBox } from "./ui";
 export default function ListingDetail({
@@ -234,7 +234,7 @@ export default function ListingDetail({
               <CalendarDays size={18} />
               <span>
                 <small>AVAILABLE</small>
-                {date(l.startDate)} – {date(l.endDate)}, {l.endDate.slice(0, 4)}
+                {availabilityLabel(l, true)}
               </span>
             </div>
             {l.ownerId === user?.id ? (
